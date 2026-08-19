@@ -1,6 +1,10 @@
 import asyncio
 import pytest
 
+# The LLM layer is optional: Surfalindo is fully functional without it.
+# Skip rather than error when the `llm` extra is not installed.
+pytest.importorskip("strands", reason="requires the optional 'llm' extra")
+
 from surfalindo.claude_code_model import ClaudeCodeModel, ClaudeCodeError
 
 

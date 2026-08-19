@@ -12,6 +12,12 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 surfalindo = "surfalindo.cli:main"
 
+[tool.setuptools]
+# Explicit: flat-layout auto-discovery breaks once deploy/ exists at the root
+# ("Multiple top-level packages discovered"), which silently breaks the
+# documented `pip install -e .` on a clean checkout.
+packages = ["surfalindo"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
