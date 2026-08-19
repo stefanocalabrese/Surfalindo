@@ -66,6 +66,15 @@ class ClaudeCodeModel(Model):
             self.config["model_id"],
             "--output-format",
             "text",
+            # Isolate from the operator's global/project CLAUDE.md and
+            # settings: without this, claude's default system prompt loads
+            # ~/.claude/CLAUDE.md and its instructions bleed into the
+            # rewritten email body (confirmed by hand: stray persona/rule
+            # text appeared in output even with an explicit system prompt).
+            # --setting-sources "" achieves this without disabling
+            # keychain/OAuth auth the way --bare does.
+            "--setting-sources",
+            "",
             prompt,
         ]
         try:
