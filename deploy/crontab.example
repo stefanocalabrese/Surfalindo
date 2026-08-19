@@ -1,0 +1,12 @@
+# Surfalindo — twice daily.
+#
+# SHELL=/bin/bash is required: `source` is a bash builtin and fails
+# silently under cron's default /bin/sh (dash), leaving the password unset.
+#
+# flock -n prevents overlap if a run hangs on a slow API.
+#
+# Install:  crontab deploy/crontab.example
+SHELL=/bin/bash
+
+0 6 * * * /usr/bin/flock -n /tmp/surfalindo.lock -c 'set -a && source "$HOME/surfalindo/.env" && set +a && cd "$HOME/surfalindo" && "$HOME/surfalindo/.venv/bin/surfalindo" check' >> "$HOME/surfalindo.log" 2>&1
+0 19 * * * /usr/bin/flock -n /tmp/surfalindo.lock -c 'set -a && source "$HOME/surfalindo/.env" && set +a && cd "$HOME/surfalindo" && "$HOME/surfalindo/.venv/bin/surfalindo" check' >> "$HOME/surfalindo.log" 2>&1
