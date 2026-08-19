@@ -1,0 +1,26 @@
+# Documentation — stays local, never published.
+# Specs, plans and notes produced during development live on the laptop only.
+docs/
+*.md
+!README.md
+
+# Secrets — .env is rendered by `op inject` at deploy, never committed.
+# Only .env.tpl (containing op:// references) belongs in git.
+.env
+*.env
+!.env.tpl
+
+# Real spot config: contains the operator's coordinates and recipient address.
+# Only spots.example.yaml, with synthetic values, is committed.
+spots.yaml
+spots.yml
+
+# State
+alerted.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
