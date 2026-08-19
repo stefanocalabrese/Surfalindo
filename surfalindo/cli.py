@@ -69,6 +69,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     spots_by_name = {s.name: s for s in cfg.spots}
     subject = render.render_subject(fresh)
     body = render.render_body(fresh, spots_by_name, failed)
+    if os.environ.get("SURFALINDO_LLM", "").lower() in ("1", "true", "yes"):
+        from .agent import enhance
+
+        body = enhance(body)
 
     if args.dry_run:
         print(f"Subject: {subject}\n")
