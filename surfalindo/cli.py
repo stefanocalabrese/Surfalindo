@@ -5,7 +5,7 @@ import argparse
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,6 +23,27 @@ DEFAULT_STATE = Path(
         Path.home() / ".local" / "state" / "surfalindo" / "alerted.json",
     )
 )
+
+
+def filter_hours(
+    hours: list[Hour],
+    window: tuple[int, int] | None = None,
+    day_offset: int | None = None,
+    today: "date | None" = None,
+) -> list[Hour]:
+    """Narrow hours to a local hour window and/or a single day. Pure.
+
+    window is (start_hour, end_hour) inclusive of start, exclusive of end.
+    day_offset 0 means today, 1 means tomorrow, relative to `today`.
+    """
+    out = hours
+    if window is not None:
+        lo, hi = window
+        out = [h for h in out if lo <= h.time.hour < hi]
+    if day_offset is not None and today is not None:
+        target = today + timedelta(days=day_offset)
+        out = [h for h in out if h.time.date() == target]
+    return out
 
 
 def build_report(
@@ -61,6 +82,12 @@ def cmd_check(args: argparse.Namespace) -> int:
         return 1
 
     now = datetime.now(ZoneInfo(cfg.timezone))
+    if args.window or args.day_offset is not None:
+        hours_by_spot = {
+            name: filter_hours(hrs, args.window, args.day_offset, now.date())
+            for name, hrs in hours_by_spot.items()
+        }
+
     sessions = build_report(cfg, hours_by_spot, now=now)
 
     prior = state.load_state(args.state)
@@ -119,6 +146,17 @@ def cmd_bearing(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_window(raw: str) -> tuple[int, int]:
+    try:
+        lo, hi = raw.split("-")
+        lo_i, hi_i = int(lo), int(hi)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected HH-HH, got {raw!r}")
+    if not (0 <= lo_i <= 24 and 0 <= hi_i <= 24 and lo_i < hi_i):
+        raise argparse.ArgumentTypeError(f"invalid hour range: {raw!r}")
+    return lo_i, hi_i
+
+
 def main(argv: list[str] | None = None) -> int:
     # --config and --verbose are defined on a shared parent, included in each
     # subparser rather than the top-level parser, so `surfalindo check
@@ -146,6 +184,20 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("--dry-run", action="store_true", help="print instead of sending")
     p_check.add_argument("--force", action="store_true", help="ignore dedup")
     p_check.add_argument("--state", type=Path, default=DEFAULT_STATE)
+    p_check.add_argument(
+        "--window",
+        type=_parse_window,
+        default=None,
+        metavar="HH-HH",
+        help="only consider hours in this local range, e.g. 06-12",
+    )
+    p_check.add_argument(
+        "--day-offset",
+        type=int,
+        default=None,
+        metavar="N",
+        help="only consider one day: 0 today, 1 tomorrow",
+    )
     p_check.set_defaults(func=cmd_check)
 
     p_spots = sub.add_parser(

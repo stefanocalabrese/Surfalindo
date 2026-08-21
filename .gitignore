@@ -12,8 +12,9 @@ docs/
 
 # Real spot config: contains the operator's coordinates and recipient address.
 # Only spots.example.yaml, with synthetic values, is committed.
-spots.yaml
-spots.yml
+spots*.yaml
+spots*.yml
+!spots.example.yaml
 
 # State
 alerted.json

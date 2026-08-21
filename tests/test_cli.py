@@ -1,8 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from surfalindo.config import Config, Spot, Thresholds
 from surfalindo.score import Hour
-from surfalindo.cli import build_report
+from surfalindo.cli import build_report, filter_hours
 
 NOW = datetime(2026, 8, 19, 6, tzinfo=timezone.utc)
 CFG = Config(
@@ -45,3 +45,36 @@ def test_build_report_with_now_after_all_hours_returns_nothing():
     hours = good_hours()
     now = hours[-1].time + timedelta(hours=1)
     assert build_report(CFG, {"North Beach": hours}, now=now) == []
+
+
+# --- evening run: morning-only window on a single day --------------------
+
+def _h(day, hour):
+    return Hour(
+        time=datetime(2026, 8, day, hour, tzinfo=timezone.utc),
+        wave_height_m=1.0, wave_period_s=6.0, swell_dir_deg=155.0,
+        wind_speed_kmh=5.0, wind_from_deg=335.0,
+    )
+
+
+def test_window_keeps_only_hours_inside_it():
+    hours = [_h(21, h) for h in (5, 6, 11, 12, 20)]
+    kept = [x.time.hour for x in filter_hours(hours, window=(6, 12))]
+    assert kept == [6, 11]
+
+
+def test_day_offset_one_keeps_only_tomorrow():
+    hours = [_h(21, 8), _h(22, 8), _h(23, 8)]
+    kept = filter_hours(hours, day_offset=1, today=date(2026, 8, 21))
+    assert [x.time.day for x in kept] == [22]
+
+
+def test_window_and_day_offset_combine():
+    hours = [_h(21, 8), _h(22, 5), _h(22, 8), _h(22, 20), _h(23, 8)]
+    kept = filter_hours(hours, window=(6, 12), day_offset=1, today=date(2026, 8, 21))
+    assert [(x.time.day, x.time.hour) for x in kept] == [(22, 8)]
+
+
+def test_no_filters_is_identity():
+    hours = [_h(21, 8), _h(22, 20)]
+    assert filter_hours(hours) == hours
