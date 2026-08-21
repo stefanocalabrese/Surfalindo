@@ -31,6 +31,7 @@ class Hour:
     swell_dir_deg: float
     wind_speed_kmh: float
     wind_from_deg: float
+    daylight: bool = True
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,8 @@ def exposure(hour: Hour, spot: Spot) -> float:
 
 def passes_gate(hour: Hour, spot: Spot, t: Thresholds) -> bool:
     """Is this hour rideable at all? This is the alert trigger."""
+    if t.daylight_only and not hour.daylight:
+        return False
     return (
         hour.wave_height_m >= t.min_wave_m
         and hour.wave_period_s >= t.min_period_s

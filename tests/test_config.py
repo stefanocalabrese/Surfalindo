@@ -216,3 +216,29 @@ spots:
 """)
     with pytest.raises(ConfigError):
         load_config(p)
+
+
+def test_daylight_only_false_loads_and_is_respected(tmp_path):
+    p = tmp_path / "spots.yaml"
+    p.write_text("""
+recipient: you@example.com
+thresholds:
+  daylight_only: false
+spots:
+  - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
+""")
+    cfg = load_config(p)
+    assert cfg.thresholds.daylight_only is False
+
+
+def test_rejects_negative_daylight_margin_min(tmp_path):
+    p = tmp_path / "spots.yaml"
+    p.write_text("""
+recipient: you@example.com
+thresholds:
+  daylight_margin_min: -5
+spots:
+  - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
+""")
+    with pytest.raises(ConfigError):
+        load_config(p)

@@ -18,6 +18,11 @@ coastline either side of it and run:
 
     surfalindo bearing 40.0100,1.0100 40.0300,1.0400
 
+By default, alerts are limited to daylight hours: sunrise minus
+`daylight_margin_min` to sunset plus `daylight_margin_min` (30 minutes by
+default). Set `thresholds.daylight_only: false` in `spots.yaml` to also get
+alerted for night sessions.
+
 ## Run
 
     surfalindo check --dry-run    # print the email, send nothing

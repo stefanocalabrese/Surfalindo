@@ -228,3 +228,45 @@ def test_min_session_hours_zero_does_not_raise():
     sessions = group_sessions(hours, SPOT, t)
     assert len(sessions) == 1
     assert sessions[0].hours_count == 1
+
+
+# --- daylight gate -----------------------------------------------------------
+
+def test_night_hour_fails_gate_when_daylight_only():
+    t = Thresholds(daylight_only=True)
+    night_hour = Hour(
+        time=datetime(2026, 8, 19, 1, tzinfo=timezone.utc),
+        wave_height_m=1.0,
+        wave_period_s=6.0,
+        swell_dir_deg=155.0,
+        wind_speed_kmh=0.0,
+        wind_from_deg=0.0,
+        daylight=False,
+    )
+    assert not passes_gate(night_hour, SPOT, t)
+
+
+def test_night_hour_passes_gate_when_daylight_only_is_off():
+    t = Thresholds(daylight_only=False)
+    night_hour = Hour(
+        time=datetime(2026, 8, 19, 1, tzinfo=timezone.utc),
+        wave_height_m=1.0,
+        wave_period_s=6.0,
+        swell_dir_deg=155.0,
+        wind_speed_kmh=0.0,
+        wind_from_deg=0.0,
+        daylight=False,
+    )
+    assert passes_gate(night_hour, SPOT, t)
+
+
+def test_hour_without_daylight_argument_defaults_to_true():
+    h = Hour(
+        time=datetime(2026, 8, 19, 1, tzinfo=timezone.utc),
+        wave_height_m=1.0,
+        wave_period_s=6.0,
+        swell_dir_deg=155.0,
+        wind_speed_kmh=0.0,
+        wind_from_deg=0.0,
+    )
+    assert h.daylight is True

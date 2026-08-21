@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -56,11 +56,40 @@ def _get(client: httpx.Client, url: str, params: dict) -> dict:
     raise ForecastError(f"{url} failed after {MAX_ATTEMPTS} attempts: {last}")
 
 
-def parse_hours(marine: dict, wind: dict, tz: str = "UTC") -> list[Hour]:
+def _daylight_windows(daily: dict, margin_min: int) -> dict[str, tuple[datetime, datetime]]:
+    """Build a per-date (dawn, dusk) window from a `daily` sunrise/sunset block.
+
+    Each window is widened by `margin_min` at both ends. Naive datetimes -
+    timezone attachment happens in parse_hours, comparisons stay naive
+    throughout since both sides come from the same Open-Meteo response.
+    """
+    windows: dict[str, tuple[datetime, datetime]] = {}
+    margin = timedelta(minutes=margin_min)
+    dates = daily.get("time", [])
+    sunrises = daily.get("sunrise", [])
+    sunsets = daily.get("sunset", [])
+    for date, sunrise, sunset in zip(dates, sunrises, sunsets):
+        if sunrise is None or sunset is None:
+            continue
+        windows[date] = (
+            datetime.fromisoformat(sunrise) - margin,
+            datetime.fromisoformat(sunset) + margin,
+        )
+    return windows
+
+
+def parse_hours(marine: dict, wind: dict, tz: str = "UTC", margin_min: int = 30) -> list[Hour]:
     """Merge marine and wind payloads into Hours, dropping incomplete rows.
 
     Open-Meteo returns naive timestamps already converted to the requested
     timezone, so attach that zone rather than assuming UTC.
+
+    An hour is marked `daylight=True` if it falls within its own calendar
+    date's sunrise-margin..sunset+margin window, per the `daily` block on
+    `wind` (marine has no daily block). If `daily` is missing entirely, or
+    a given date has no entry in it, that hour defaults to `daylight=True`
+    - fail open, so a real session is never silently suppressed just
+    because sunrise data was unavailable.
     """
     zone = ZoneInfo(tz)
     m, w = marine.get("hourly", {}), wind.get("hourly", {})
@@ -70,6 +99,7 @@ def parse_hours(marine: dict, wind: dict, tz: str = "UTC") -> list[Hour]:
             w.get("time", []), w.get("wind_speed_10m", []), w.get("wind_direction_10m", [])
         )
     }
+    windows = _daylight_windows(wind.get("daily", {}), margin_min)
 
     hours: list[Hour] = []
     for t, h, p, sd in zip(
@@ -83,20 +113,26 @@ def parse_hours(marine: dict, wind: dict, tz: str = "UTC") -> list[Hour]:
         speed, direction = wind_by_time.get(t, (None, None))
         if speed is None or direction is None:
             continue
+        naive = datetime.fromisoformat(t)
+        window = windows.get(naive.date().isoformat())
+        daylight = True if window is None else window[0] <= naive <= window[1]
         hours.append(
             Hour(
-                time=datetime.fromisoformat(t).replace(tzinfo=zone),
+                time=naive.replace(tzinfo=zone),
                 wave_height_m=float(h),
                 wave_period_s=float(p),
                 swell_dir_deg=float(sd),
                 wind_speed_kmh=float(speed),
                 wind_from_deg=float(direction),
+                daylight=daylight,
             )
         )
     return hours
 
 
-def fetch_cell(client: httpx.Client, lat: float, lon: float, tz: str, days: int) -> list[Hour]:
+def fetch_cell(
+    client: httpx.Client, lat: float, lon: float, tz: str, days: int, margin_min: int = 30
+) -> list[Hour]:
     """Fetch and merge one grid cell's marine and wind forecast."""
     marine = _get(
         client,
@@ -116,11 +152,12 @@ def fetch_cell(client: httpx.Client, lat: float, lon: float, tz: str, days: int)
             "latitude": lat,
             "longitude": lon,
             "hourly": "wind_speed_10m,wind_direction_10m",
+            "daily": "sunrise,sunset",
             "timezone": tz,
             "forecast_days": days,
         },
     )
-    return parse_hours(marine, wind, tz)
+    return parse_hours(marine, wind, tz, margin_min)
 
 
 def fetch_all(spots: list[Spot], tz: str, days: int) -> tuple[dict[str, list[Hour]], list[str]]:

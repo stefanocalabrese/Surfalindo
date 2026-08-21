@@ -28,6 +28,8 @@ class Thresholds:
     min_period_s: float = 4.0
     min_session_hours: int = 2
     horizon_days: int = 3
+    daylight_only: bool = True
+    daylight_margin_min: int = 30
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,10 @@ def load_config(path: Path) -> Config:
             t.get("min_session_hours", 2), "thresholds: min_session_hours"
         ),
         horizon_days=_as_int(t.get("horizon_days", 3), "thresholds: horizon_days"),
+        daylight_only=bool(t.get("daylight_only", True)),
+        daylight_margin_min=_as_int(
+            t.get("daylight_margin_min", 30), "thresholds: daylight_margin_min"
+        ),
     )
     if thresholds.min_wave_m < 0:
         raise ConfigError(
@@ -140,6 +146,11 @@ def load_config(path: Path) -> Config:
             "thresholds: horizon_days must be between 1 and "
             f"{MAX_HORIZON_DAYS} (Open-Meteo's marine API limit), "
             f"got {thresholds.horizon_days}"
+        )
+    if thresholds.daylight_margin_min < 0:
+        raise ConfigError(
+            "thresholds: daylight_margin_min must be >= 0, "
+            f"got {thresholds.daylight_margin_min}"
         )
 
     return Config(

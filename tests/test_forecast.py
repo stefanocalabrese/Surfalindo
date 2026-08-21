@@ -144,3 +144,88 @@ def test_get_does_retry_a_5xx(monkeypatch):
         forecast._get(client, "https://example.test/x", {})
 
     assert client.calls > 1
+
+
+# --- daylight -----------------------------------------------------------------
+
+def _daily_block(date="2026-08-19", sunrise="2026-08-19T06:00", sunset="2026-08-19T18:00"):
+    return {"time": [date], "sunrise": [sunrise], "sunset": [sunset]}
+
+
+def _hourly(times, height=1.0, period=6.0, swell=155):
+    return {
+        "time": times,
+        "wave_height": [height] * len(times),
+        "wave_period": [period] * len(times),
+        "swell_wave_direction": [swell] * len(times),
+    }
+
+
+def _wind_hourly(times, speed=10.0, direction=335):
+    return {
+        "time": times,
+        "wind_speed_10m": [speed] * len(times),
+        "wind_direction_10m": [direction] * len(times),
+    }
+
+
+def test_parse_hours_marks_before_sunrise_as_night_and_midday_as_daylight():
+    times = ["2026-08-19T05:00", "2026-08-19T12:00"]
+    marine = {"hourly": _hourly(times)}
+    wind = {
+        "hourly": _wind_hourly(times),
+        "daily": _daily_block(sunrise="2026-08-19T06:00", sunset="2026-08-19T18:00"),
+    }
+    hours = parse_hours(marine, wind, margin_min=0)
+    by_hour = {h.time.hour: h for h in hours}
+    assert by_hour[5].daylight is False
+    assert by_hour[12].daylight is True
+
+
+def test_parse_hours_margin_widens_the_window_at_both_ends():
+    times = ["2026-08-19T04:00", "2026-08-19T05:00"]
+    marine = {"hourly": _hourly(times)}
+    wind = {
+        "hourly": _wind_hourly(times),
+        "daily": _daily_block(sunrise="2026-08-19T05:13", sunset="2026-08-19T18:44"),
+    }
+    hours = parse_hours(marine, wind, margin_min=30)
+    by_hour = {h.time.hour: h for h in hours}
+    assert by_hour[5].daylight is True
+    assert by_hour[4].daylight is False
+
+
+def test_parse_hours_missing_daily_block_defaults_to_daylight_true():
+    times = ["2026-08-19T01:00", "2026-08-19T12:00"]
+    marine = {"hourly": _hourly(times)}
+    wind = {"hourly": _wind_hourly(times)}  # no "daily" key at all
+    hours = parse_hours(marine, wind)
+    assert all(h.daylight is True for h in hours)
+
+
+def test_parse_hours_date_absent_from_daily_defaults_to_daylight_true():
+    times = ["2026-08-20T01:00"]  # date not present in the daily block below
+    marine = {"hourly": _hourly(times)}
+    wind = {
+        "hourly": _wind_hourly(times),
+        "daily": _daily_block(date="2026-08-19", sunrise="2026-08-19T06:00", sunset="2026-08-19T18:00"),
+    }
+    hours = parse_hours(marine, wind)
+    assert all(h.daylight is True for h in hours)
+
+
+def test_fetch_cell_wind_request_includes_daily_sunrise_sunset(monkeypatch):
+    recorded = []
+
+    def fake_get(client, url, params):
+        recorded.append((url, params))
+        if url == forecast.MARINE_URL:
+            return {"hourly": _hourly([])}
+        return {"hourly": _wind_hourly([]), "daily": _daily_block()}
+
+    monkeypatch.setattr(forecast, "_get", fake_get)
+    forecast.fetch_cell(object(), 40.0, 1.0, "UTC", 3)
+
+    wind_calls = [params for url, params in recorded if url == forecast.WIND_URL]
+    assert len(wind_calls) == 1
+    assert wind_calls[0]["daily"] == "sunrise,sunset"
