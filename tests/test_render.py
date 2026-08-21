@@ -133,3 +133,24 @@ def test_ranking_preserved_between_single_spot_and_collapsed_group():
     merged_spots = {**SPOTS, **COLLOCATED_SPOTS}
     body = render_body([high] + group, merged_spots, failed=[])
     assert body.index("North Beach") < body.index("Spot A, Spot B")
+
+
+# -- Ensemble spread on the wave line ----------------------------------------
+
+def test_wave_line_includes_spread_when_meaningful():
+    session = make_session(spread_min_m=0.46, spread_max_m=0.72)
+    body = render_body([session], COLLOCATED_SPOTS, failed=[])
+    assert "(models 0.46-0.72m)" in body
+
+
+def test_wave_line_omits_spread_under_the_0_1m_threshold():
+    session = make_session(spread_min_m=1.25, spread_max_m=1.30)
+    body = render_body([session], COLLOCATED_SPOTS, failed=[])
+    assert "(models" not in body
+    assert WAVE_LINE in body
+
+
+def test_wave_line_unchanged_when_spread_is_absent():
+    body = render_body([s()], SPOTS, failed=[])
+    assert WAVE_LINE in body
+    assert "(models" not in body

@@ -9,6 +9,24 @@ from collections import OrderedDict
 from .config import Spot
 from .score import Session
 
+# Below this, model disagreement is noise, not signal - the spread is
+# suppressed so the line does not clutter every session with a fraction of
+# a centimetre.
+MIN_DISPLAYED_SPREAD_M = 0.1
+
+
+def _spread_suffix(s: Session) -> str:
+    """` (models 0.46-0.72m)` when the ensemble spread is worth showing.
+
+    Empty string when there is no spread (single model, or fields left at
+    their default) or the spread is under MIN_DISPLAYED_SPREAD_M.
+    """
+    if s.spread_min_m is None or s.spread_max_m is None:
+        return ""
+    if s.spread_max_m - s.spread_min_m < MIN_DISPLAYED_SPREAD_M:
+        return ""
+    return f" (models {s.spread_min_m:.2f}-{s.spread_max_m:.2f}m)"
+
 
 def _compass(deg: float) -> str:
     points = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
@@ -58,7 +76,8 @@ def render_body(sessions: list[Session], spots: dict[str, Spot], failed: list[st
             f"   ({first.hours_count}h)"
         )
         lines.append(
-            f"  {first.min_wave_m:.1f}-{first.max_wave_m:.1f}m  @ {first.peak_period_s:.1f}s"
+            f"  {first.min_wave_m:.1f}-{first.max_wave_m:.1f}m{_spread_suffix(first)}"
+            f"  @ {first.peak_period_s:.1f}s"
             f"   swell {_compass(first.swell_dir_deg)} {first.swell_dir_deg:.0f}deg"
         )
         lines.append(

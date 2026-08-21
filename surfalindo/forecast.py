@@ -6,6 +6,8 @@ receive identical data, so they share one call.
 from __future__ import annotations
 
 import logging
+import math
+import statistics
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -22,6 +24,15 @@ MARINE_URL = "https://marine-api.open-meteo.com/v1/marine"
 WIND_URL = "https://api.open-meteo.com/v1/forecast"
 MAX_ATTEMPTS = 3
 TIMEOUT_S = 20.0
+
+# Wave models requested alongside the marine call, at no extra cost (one
+# request either way - Open-Meteo just suffixes every hourly key with the
+# model name, e.g. wave_height_ewam). best_match was found to be byte-
+# identical to meteofrance_wave, i.e. a single-model forecast dressed up
+# as an ensemble; gwam measured consistently high against the other two.
+# A median of the three is used instead of a mean so one outlier model
+# cannot drag the reported figure - see parse_hours.
+WAVE_MODELS = ("ewam", "gwam", "meteofrance_wave")
 
 
 class ForecastError(Exception):
@@ -78,11 +89,66 @@ def _daylight_windows(daily: dict, margin_min: int) -> dict[str, tuple[datetime,
     return windows
 
 
+def _circular_median_deg(degrees: list[float]) -> float:
+    """Combine circular quantities (compass bearings) across models.
+
+    A plain numeric median/mean of degrees breaks across the 0/360 wrap:
+    350 and 10 would average to 180, the exact opposite direction. Instead
+    each bearing becomes a unit vector, the vectors are summed, and the
+    angle of the resultant is taken via atan2 - the standard way to
+    combine circular data. The result is normalised back to 0..360.
+    """
+    x = sum(math.cos(math.radians(d)) for d in degrees)
+    y = sum(math.sin(math.radians(d)) for d in degrees)
+    return math.degrees(math.atan2(y, x)) % 360.0
+
+
+def _model_suffixes(m: dict) -> list[str | None]:
+    """Which wave models are present in this marine `hourly` block.
+
+    Returns the WAVE_MODELS suffixes that actually appear (in any of the
+    three wave fields, since a model may be missing a field entirely for
+    a location). Falls back to `[None]` - the old unsuffixed single-model
+    format - when no suffixed keys are present at all, so fixtures and
+    responses predating the `&models=` parameter keep working.
+    """
+    fields = ("wave_height", "wave_period", "swell_wave_direction")
+    suffixes = [s for s in WAVE_MODELS if any(f"{f}_{s}" in m for f in fields)]
+    return suffixes if suffixes else [None]
+
+
+def _field_series(m: dict, field: str, suffixes: list[str | None]) -> list[list]:
+    """The per-model hourly series for one field, one list per model present."""
+    series = []
+    for suffix in suffixes:
+        key = field if suffix is None else f"{field}_{suffix}"
+        if key in m:
+            series.append(m[key])
+    return series
+
+
+def _values_at(series: list[list], i: int) -> list[float]:
+    """Non-null values at index `i` across every model's series."""
+    return [float(s[i]) for s in series if i < len(s) and s[i] is not None]
+
+
 def parse_hours(marine: dict, wind: dict, tz: str = "UTC", margin_min: int = 30) -> list[Hour]:
     """Merge marine and wind payloads into Hours, dropping incomplete rows.
 
     Open-Meteo returns naive timestamps already converted to the requested
     timezone, so attach that zone rather than assuming UTC.
+
+    marine's hourly block may hold one model's values under unsuffixed
+    keys (wave_height, ...) or several models' values under keys suffixed
+    with the model name (wave_height_ewam, wave_height_gwam, ...) per the
+    `&models=` request parameter. Each hour's wave height and period are
+    the median across whichever models reported a non-null value that
+    hour; the min/max across those models is recorded on the Hour as the
+    ensemble spread. Swell direction is combined with a circular median
+    (see _circular_median_deg) since it is a compass bearing, not a plain
+    number. If a given field has zero non-null values across every model
+    for an hour - including the case where only one model was requested
+    and it returned null - that hour is dropped, same as before.
 
     An hour is marked `daylight=True` if it falls within its own calendar
     date's sunrise-margin..sunset+margin window, per the `daily` block on
@@ -101,14 +167,17 @@ def parse_hours(marine: dict, wind: dict, tz: str = "UTC", margin_min: int = 30)
     }
     windows = _daylight_windows(wind.get("daily", {}), margin_min)
 
+    suffixes = _model_suffixes(m)
+    height_series = _field_series(m, "wave_height", suffixes)
+    period_series = _field_series(m, "wave_period", suffixes)
+    dir_series = _field_series(m, "swell_wave_direction", suffixes)
+
     hours: list[Hour] = []
-    for t, h, p, sd in zip(
-        m.get("time", []),
-        m.get("wave_height", []),
-        m.get("wave_period", []),
-        m.get("swell_wave_direction", []),
-    ):
-        if h is None or p is None or sd is None:
+    for i, t in enumerate(m.get("time", [])):
+        heights = _values_at(height_series, i)
+        periods = _values_at(period_series, i)
+        dirs = _values_at(dir_series, i)
+        if not heights or not periods or not dirs:
             continue
         speed, direction = wind_by_time.get(t, (None, None))
         if speed is None or direction is None:
@@ -119,12 +188,14 @@ def parse_hours(marine: dict, wind: dict, tz: str = "UTC", margin_min: int = 30)
         hours.append(
             Hour(
                 time=naive.replace(tzinfo=zone),
-                wave_height_m=float(h),
-                wave_period_s=float(p),
-                swell_dir_deg=float(sd),
+                wave_height_m=statistics.median(heights),
+                wave_period_s=statistics.median(periods),
+                swell_dir_deg=_circular_median_deg(dirs),
                 wind_speed_kmh=float(speed),
                 wind_from_deg=float(direction),
                 daylight=daylight,
+                wave_height_min_m=min(heights),
+                wave_height_max_m=max(heights),
             )
         )
     return hours
@@ -141,6 +212,7 @@ def fetch_cell(
             "latitude": lat,
             "longitude": lon,
             "hourly": "wave_height,wave_period,swell_wave_direction",
+            "models": ",".join(WAVE_MODELS),
             "timezone": tz,
             "forecast_days": days,
         },

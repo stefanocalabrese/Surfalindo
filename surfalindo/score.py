@@ -32,6 +32,10 @@ class Hour:
     wind_speed_kmh: float
     wind_from_deg: float
     daylight: bool = True
+    # Ensemble spread across wave models, display only - does not affect
+    # the gate or the score. None when only one model contributed.
+    wave_height_min_m: float | None = None
+    wave_height_max_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,9 @@ class Session:
     swell_dir_deg: float
     wind_speed_kmh: float
     wind_from_deg: float
+    # Ensemble spread at the peak hour, display only.
+    spread_min_m: float | None = None
+    spread_max_m: float | None = None
 
 
 def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -171,6 +178,8 @@ def group_sessions(
                     swell_dir_deg=candidate[peak_idx].swell_dir_deg,
                     wind_speed_kmh=candidate[peak_idx].wind_speed_kmh,
                     wind_from_deg=candidate[peak_idx].wind_from_deg,
+                    spread_min_m=candidate[peak_idx].wave_height_min_m,
+                    spread_max_m=candidate[peak_idx].wave_height_max_m,
                 )
             )
         run = []
