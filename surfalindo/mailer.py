@@ -42,14 +42,30 @@ def send(recipient: str, subject: str, body: str) -> None:
     msg = build_message(recipient, subject, body)
     last: Exception | None = None
     for attempt in range(MAX_ATTEMPTS):
+        # send_message() succeeding means the message is delivered. The
+        # `with` block's __exit__ still calls smtp.quit() after that, and
+        # if the server drops the connection during that handshake it
+        # raises SMTPServerDisconnected - an SMTPException the except
+        # clause below would otherwise catch and retry, resending a
+        # message that already went out. sent tracks the true outcome so
+        # a teardown failure after a successful send is logged and
+        # swallowed, never retried.
+        sent = False
         try:
             with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as smtp:
                 smtp.starttls()
                 smtp.login(recipient, password)
                 smtp.send_message(msg)
+                sent = True
             logger.info("sent %r to %s", subject, recipient)
             return
         except (smtplib.SMTPException, OSError) as e:
+            if sent:
+                logger.warning(
+                    "sent %r to %s but connection teardown failed: %s",
+                    subject, recipient, e,
+                )
+                return
             last = e
             if attempt < MAX_ATTEMPTS - 1:
                 time.sleep(5)

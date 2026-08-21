@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import subprocess
+import tempfile
 from collections.abc import AsyncGenerator, AsyncIterable
 from typing import Any, TypeVar
 
@@ -59,6 +61,12 @@ class ClaudeCodeModel(Model):
         return "\n\n".join(parts)
 
     def _invoke(self, prompt: str) -> str:
+        # NOTE: prompt is passed as an argv element, not via stdin. That
+        # means it is visible to other local users via `ps`, and Claude
+        # Code itself persists it to ~/.claude/projects/*.jsonl on the
+        # machine running `claude -p`. Neither is fixed here - the prompt
+        # is generated numbers plus operator-authored notes today, so this
+        # is a known, accepted exposure rather than an active leak.
         cmd = [
             self.config["binary"],
             "-p",
@@ -75,19 +83,38 @@ class ClaudeCodeModel(Model):
             # keychain/OAuth auth the way --bare does.
             "--setting-sources",
             "",
+            # No file or shell tools available to the child at all. This is
+            # the load-bearing sandbox control: with an empty --allowedTools
+            # and a cwd/env stripped of secrets below, the subprocess has
+            # no path to read .env or spots.yaml even if it wanted to.
+            "--allowedTools",
+            "",
             prompt,
         ]
+
+        # Run with cwd pointed at a fresh empty directory instead of the
+        # crontab's `$HOME/surfalindo` (which contains .env and
+        # spots.yaml), and with the Gmail app password stripped from the
+        # child's environment, so a compromised or misbehaving `claude -p`
+        # has nothing local to read or exfiltrate via env var.
+        scratch_dir = tempfile.mkdtemp(prefix="surfalindo-claude-")
+        child_env = dict(os.environ)
+        child_env.pop("SURFALINDO_GMAIL_APP_PASSWORD", None)
         try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=self.config["timeout_s"],
+                cwd=scratch_dir,
+                env=child_env,
             )
         except FileNotFoundError as e:
             raise ClaudeCodeError(f"claude binary not found: {cmd[0]}") from e
         except subprocess.TimeoutExpired as e:
             raise ClaudeCodeError(f"claude timed out after {self.config['timeout_s']}s") from e
+        finally:
+            shutil.rmtree(scratch_dir, ignore_errors=True)
 
         if proc.returncode != 0:
             raise ClaudeCodeError(
