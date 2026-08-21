@@ -1,5 +1,5 @@
 import pytest
-from surfalindo.geo import angular_diff, coast_bearing, shore_normal_from_coast, grid_cell
+from surfalindo.geo import angular_diff, coast_bearing, shore_normal_from_coast, grid_cell, GRID_DEG
 
 
 def test_angular_diff_is_shortest_arc():
@@ -34,3 +34,9 @@ def test_grid_cell_snaps_to_open_meteo_resolution():
 
 def test_grid_cell_separates_distant_points():
     assert grid_cell(40.00, 1.00) != grid_cell(41.00, 2.00)
+
+
+def test_grid_deg_matches_open_meteo_marine_resolution():
+    # Open-Meteo's marine grid is 1/12 deg. A decimal approximation like
+    # 0.083 drifts out of phase with the real grid over many cells.
+    assert GRID_DEG == 1.0 / 12.0

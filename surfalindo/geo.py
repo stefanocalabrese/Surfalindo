@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-GRID_DEG = 0.083  # Open-Meteo marine grid resolution, measured 2026-08-19
+GRID_DEG = 1.0 / 12.0  # Open-Meteo marine grid resolution: 1/12 deg, measured 2026-08-19
 
 
 def angular_diff(a_deg: float, b_deg: float) -> float:

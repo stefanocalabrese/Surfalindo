@@ -47,6 +47,10 @@ def _get(client: httpx.Client, url: str, params: dict) -> dict:
             return r.json()
         except (httpx.HTTPError, ValueError) as e:
             last = e
+            if isinstance(e, httpx.HTTPStatusError) and 400 <= e.response.status_code < 500:
+                # Client errors (bad timezone, out-of-range forecast_days, ...)
+                # are never transient - retrying just delays the failure.
+                raise ForecastError(f"{url} failed: client error: {e}") from e
             if attempt < MAX_ATTEMPTS - 1:
                 time.sleep(2**attempt)
     raise ForecastError(f"{url} failed after {MAX_ATTEMPTS} attempts: {last}")
@@ -122,17 +126,35 @@ def fetch_cell(client: httpx.Client, lat: float, lon: float, tz: str, days: int)
 def fetch_all(spots: list[Spot], tz: str, days: int) -> tuple[dict[str, list[Hour]], list[str]]:
     """Fetch every spot's hours. Returns (hours by spot name, failed spot names).
 
-    One cell failing does not abort the run.
+    One cell failing does not abort the run. Each cell is queried using the
+    coordinates of one of its member spots (the first one encountered) -
+    the grid cell key is a dedup key, not a real coordinate, and querying
+    it directly displaces the request to the cell's south-west corner,
+    possibly onto a different Open-Meteo grid point entirely.
     """
     by_spot: dict[str, list[Hour]] = {}
     failed: list[str] = []
     with httpx.Client() as client:
-        for (lat, lon), cell_spots in cells_for_spots(spots):
+        for _cell, cell_spots in cells_for_spots(spots):
+            query_spot = cell_spots[0]
+            names = [s.name for s in cell_spots]
             try:
-                hours = fetch_cell(client, lat, lon, tz, days)
+                hours = fetch_cell(client, query_spot.lat, query_spot.lon, tz, days)
             except ForecastError as e:
-                logger.warning("cell %s,%s failed: %s", lat, lon, e)
-                failed.extend(s.name for s in cell_spots)
+                logger.warning("cell for %s failed: %s", query_spot.name, e)
+                failed.extend(names)
+                continue
+            if not hours:
+                # Open-Meteo returns HTTP 200 with all-null values for an
+                # inland or dry point instead of erroring - treat that as a
+                # failure so the spot surfaces as unavailable instead of
+                # silently vanishing from the report.
+                logger.warning(
+                    "cell for %s returned no data - treating as failed for: %s",
+                    query_spot.name,
+                    ", ".join(names),
+                )
+                failed.extend(names)
                 continue
             for s in cell_spots:
                 by_spot[s.name] = hours
