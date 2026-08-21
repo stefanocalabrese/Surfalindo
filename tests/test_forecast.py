@@ -77,7 +77,7 @@ def test_fetch_all_queries_the_spot_not_the_bin_corner(monkeypatch):
     spot = Spot(name="North Beach", lat=40.05, lon=1.05, shore_normal_deg=155)
     recorded = []
 
-    def fake_fetch_cell(client, lat, lon, tz, days):
+    def fake_fetch_cell(client, lat, lon, tz, days, margin_min=30):
         recorded.append((lat, lon))
         return []
 
@@ -92,7 +92,7 @@ def test_fetch_all_dedups_colocated_spots_to_one_fetch_cell_call(monkeypatch):
     b = Spot(name="B", lat=40.0300, lon=1.0400, shore_normal_deg=150)
     calls = []
 
-    def fake_fetch_cell(client, lat, lon, tz, days):
+    def fake_fetch_cell(client, lat, lon, tz, days, margin_min=30):
         calls.append((lat, lon))
         return [
             Hour(
@@ -116,7 +116,7 @@ def test_fetch_all_dedups_colocated_spots_to_one_fetch_cell_call(monkeypatch):
 def test_fetch_all_marks_empty_cell_as_failed_not_missing(monkeypatch):
     spot = Spot(name="Inland Spot", lat=41.60, lon=1.60, shore_normal_deg=155)
 
-    def fake_fetch_cell(client, lat, lon, tz, days):
+    def fake_fetch_cell(client, lat, lon, tz, days, margin_min=30):
         return []
 
     monkeypatch.setattr(forecast, "fetch_cell", fake_fetch_cell)
@@ -229,3 +229,26 @@ def test_fetch_cell_wind_request_includes_daily_sunrise_sunset(monkeypatch):
     wind_calls = [params for url, params in recorded if url == forecast.WIND_URL]
     assert len(wind_calls) == 1
     assert wind_calls[0]["daily"] == "sunrise,sunset"
+
+
+def test_fetch_all_forwards_the_configured_margin_to_fetch_cell(monkeypatch):
+    """A non-default daylight_margin_min must actually reach fetch_cell.
+
+    Regression guard: the option was previously parsed and validated by
+    config.py but never plumbed through, so setting it in spots.yaml
+    silently did nothing.
+    """
+    seen = {}
+
+    def fake_fetch_cell(client, lat, lon, tz, days, margin_min=30):
+        seen["margin_min"] = margin_min
+        return []
+
+    monkeypatch.setattr(forecast, "fetch_cell", fake_fetch_cell)
+    forecast.fetch_all(
+        [Spot(name="A", lat=40.0, lon=1.0, shore_normal_deg=155)],
+        "UTC",
+        1,
+        margin_min=75,
+    )
+    assert seen["margin_min"] == 75

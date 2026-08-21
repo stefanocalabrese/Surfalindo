@@ -42,7 +42,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
 
     hours_by_spot, failed = forecast.fetch_all(
-        list(cfg.spots), cfg.timezone, cfg.thresholds.horizon_days
+        list(cfg.spots),
+        cfg.timezone,
+        cfg.thresholds.horizon_days,
+        cfg.thresholds.daylight_margin_min,
     )
     if not hours_by_spot:
         logger.error("every spot failed to fetch")

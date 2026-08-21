@@ -160,7 +160,9 @@ def fetch_cell(
     return parse_hours(marine, wind, tz, margin_min)
 
 
-def fetch_all(spots: list[Spot], tz: str, days: int) -> tuple[dict[str, list[Hour]], list[str]]:
+def fetch_all(
+    spots: list[Spot], tz: str, days: int, margin_min: int = 30
+) -> tuple[dict[str, list[Hour]], list[str]]:
     """Fetch every spot's hours. Returns (hours by spot name, failed spot names).
 
     One cell failing does not abort the run. Each cell is queried using the
@@ -176,7 +178,9 @@ def fetch_all(spots: list[Spot], tz: str, days: int) -> tuple[dict[str, list[Hou
             query_spot = cell_spots[0]
             names = [s.name for s in cell_spots]
             try:
-                hours = fetch_cell(client, query_spot.lat, query_spot.lon, tz, days)
+                hours = fetch_cell(
+                    client, query_spot.lat, query_spot.lon, tz, days, margin_min
+                )
             except ForecastError as e:
                 logger.warning("cell for %s failed: %s", query_spot.name, e)
                 failed.extend(names)
