@@ -39,3 +39,9 @@ def test_flat_conditions_produce_nothing():
 
 def test_missing_spot_data_is_skipped_not_fatal():
     assert build_report(CFG, {}) == []
+
+
+def test_build_report_with_now_after_all_hours_returns_nothing():
+    hours = good_hours()
+    now = hours[-1].time + timedelta(hours=1)
+    assert build_report(CFG, {"North Beach": hours}, now=now) == []

@@ -1,9 +1,18 @@
+import math
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from surfalindo.config import Spot, Thresholds
-from surfalindo.score import Hour, passes_gate, score_hour, group_sessions
+from surfalindo.score import (
+    MAX_SESSION_HOURS,
+    PERIOD_MAX_S,
+    SIZE_MAX_M,
+    Hour,
+    passes_gate,
+    score_hour,
+    group_sessions,
+)
 
 SPOT = Spot(name="North Beach", lat=40.0, lon=1.0, shore_normal_deg=155.0)
 T = Thresholds()
@@ -106,3 +115,116 @@ def test_session_records_peak_and_range():
     assert s.min_wave_m == pytest.approx(0.8)
     assert s.max_wave_m == pytest.approx(1.5)
     assert s.spot_name == "North Beach"
+
+
+# --- now / past-hour filtering ----------------------------------------------
+
+def test_past_hours_are_dropped_when_now_is_given():
+    hours = [hour(0), hour(1), hour(2), hour(3)]
+    now = hour(2).time
+    sessions = group_sessions(hours, SPOT, T, now=now)
+    assert len(sessions) == 1
+    assert sessions[0].start == hour(2).time
+    assert sessions[0].hours_count == 2
+
+
+def test_same_hours_are_kept_when_now_is_none():
+    hours = [hour(0), hour(1), hour(2), hour(3)]
+    sessions = group_sessions(hours, SPOT, T, now=None)
+    assert sessions[0].start == hour(0).time
+    assert sessions[0].hours_count == 4
+
+
+def test_hour_exactly_equal_to_now_is_kept():
+    hours = [hour(0), hour(1)]
+    now = hour(0).time
+    sessions = group_sessions(hours, SPOT, T, now=now)
+    assert len(sessions) == 1
+    assert sessions[0].start == hour(0).time
+    assert sessions[0].hours_count == 2
+
+
+# --- clock-time grouping -----------------------------------------------------
+
+def test_missing_hours_in_the_middle_are_not_welded_together():
+    # hours 2, 3, 4 are absent (e.g. dropped by parse_hours for a null row),
+    # not present as failing rows - the gap must still break the run.
+    hours = [hour(0), hour(1), hour(5), hour(6)]
+    sessions = group_sessions(hours, SPOT, T)
+    assert len(sessions) == 2
+    assert sessions[0].end == hour(1).time
+    assert sessions[1].start == hour(5).time
+    assert sessions[1].end == hour(6).time
+
+
+def test_hours_crossing_midnight_split_into_two_sessions():
+    # offsets 15..20 from the 06:00 UTC base on 2026-08-19 run
+    # 21:00, 22:00, 23:00, 00:00 (Aug 20), 01:00, 02:00 - contiguous
+    # clock-wise but the local calendar date rolls over mid-run.
+    hours = [hour(i) for i in range(15, 21)]
+    sessions = group_sessions(hours, SPOT, T)
+    assert len(sessions) == 2
+    assert sessions[0].hours_count == 3
+    assert sessions[1].hours_count == 3
+    assert sessions[0].end == hour(17).time
+    assert sessions[1].start == hour(18).time
+    assert sessions[0].end.date() != sessions[1].start.date()
+
+
+def test_unsorted_input_matches_sorted_and_never_inverts():
+    ordered = [hour(0), hour(1), hour(2), hour(3)]
+    shuffled = [ordered[2], ordered[0], ordered[3], ordered[1]]
+    sessions_ordered = group_sessions(ordered, SPOT, T)
+    sessions_shuffled = group_sessions(shuffled, SPOT, T)
+    assert sessions_shuffled == sessions_ordered
+    for s in sessions_shuffled:
+        assert s.end >= s.start
+
+
+# --- session length cap ------------------------------------------------------
+
+def test_long_run_is_capped_to_the_best_max_session_hours_window():
+    base = datetime(2026, 8, 19, 0, tzinfo=timezone.utc)
+
+    def h(i, height):
+        return Hour(
+            time=base + timedelta(hours=i),
+            wave_height_m=height,
+            wave_period_s=6.0,
+            swell_dir_deg=155.0,
+            wind_speed_kmh=0.0,
+            wind_from_deg=0.0,
+        )
+
+    hours = [h(i, 1.0) for i in range(20)]
+    for i in range(10, 16):  # unambiguously the best 6-hour stretch
+        hours[i] = h(i, 1.8)
+
+    sessions = group_sessions(hours, SPOT, T)
+    assert len(sessions) == 1
+    s = sessions[0]
+    assert s.hours_count == MAX_SESSION_HOURS
+    assert s.start == base + timedelta(hours=10)
+    assert s.end == base + timedelta(hours=15)
+
+
+# --- BUG 4: threshold edge cases must not raise ------------------------------
+
+def test_min_wave_equal_to_size_max_does_not_raise():
+    t = Thresholds(min_wave_m=SIZE_MAX_M)
+    s = score_hour(hour(h=2.0), SPOT, t)
+    assert math.isfinite(s)
+
+
+def test_min_period_equal_to_period_max_does_not_raise():
+    t = Thresholds(min_period_s=PERIOD_MAX_S)
+    s = score_hour(hour(p=10.0), SPOT, t)
+    assert math.isfinite(s)
+
+
+def test_min_session_hours_zero_does_not_raise():
+    t = Thresholds(min_session_hours=0)
+    hours = [hour(0)]
+    sessions = group_sessions(hours, SPOT, t)
+    assert len(sessions) == 1
+    assert sessions[0].hours_count == 1

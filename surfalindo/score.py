@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .config import Spot, Thresholds
 from .geo import angular_diff
@@ -16,6 +16,11 @@ from .geo import angular_diff
 SIZE_MAX_M = 1.8
 PERIOD_MAX_S = 9.0
 WIND_SATURATION_KMH = 25.0
+
+# Longest a single session is ever reported as. A run longer than this is
+# reduced to its best contiguous MAX_SESSION_HOURS-hour stretch rather than
+# reported as one all-day blob - nobody surfs for 20 hours.
+MAX_SESSION_HOURS = 6
 
 
 @dataclass(frozen=True)
@@ -76,8 +81,14 @@ def passes_gate(hour: Hour, spot: Spot, t: Thresholds) -> bool:
 
 def score_hour(hour: Hour, spot: Spot, t: Thresholds) -> float:
     """Quality 0..100. Used for ranking and wording, never for the decision."""
-    size = _clamp((hour.wave_height_m - t.min_wave_m) / (SIZE_MAX_M - t.min_wave_m))
-    period = _clamp((hour.wave_period_s - t.min_period_s) / (PERIOD_MAX_S - t.min_period_s))
+    size_range = SIZE_MAX_M - t.min_wave_m
+    size = 0.0 if size_range <= 0 else _clamp((hour.wave_height_m - t.min_wave_m) / size_range)
+    period_range = PERIOD_MAX_S - t.min_period_s
+    period = (
+        0.0
+        if period_range <= 0
+        else _clamp((hour.wave_period_s - t.min_period_s) / period_range)
+    )
 
     offshore_dir = (spot.shore_normal_deg + 180.0) % 360.0
     wind_alignment = math.cos(math.radians(angular_diff(hour.wind_from_deg, offshore_dir)))
@@ -88,43 +99,88 @@ def score_hour(hour: Hour, spot: Spot, t: Thresholds) -> float:
     return round(100.0 * exposure(hour, spot) * base, 1)
 
 
-def group_sessions(hours: list[Hour], spot: Spot, t: Thresholds) -> list[Session]:
-    """Group contiguous gate-passing hours into sessions.
+def _best_window(run: list[Hour], spot: Spot, t: Thresholds, window: int) -> list[Hour]:
+    """The contiguous `window`-hour stretch of `run` with the highest mean score.
 
-    Runs shorter than t.min_session_hours are discarded: a one-hour blip is
-    not worth a drive.
+    `run` is assumed already sorted and hour-contiguous. If it is no longer
+    than `window`, it is returned unchanged.
     """
+    if len(run) <= window:
+        return run
+    best = run[:window]
+    best_mean = -1.0
+    for i in range(len(run) - window + 1):
+        candidate = run[i : i + window]
+        scores = [score_hour(h, spot, t) for h in candidate]
+        mean = sum(scores) / len(scores)
+        if mean > best_mean:
+            best_mean = mean
+            best = candidate
+    return best
+
+
+def group_sessions(
+    hours: list[Hour], spot: Spot, t: Thresholds, now: datetime | None = None
+) -> list[Session]:
+    """Group contiguous, same-calendar-day, gate-passing hours into sessions.
+
+    - Hours before `now` are dropped (an hour equal to `now` is kept). When
+      `now` is None, no time filtering happens.
+    - Input is sorted by time first: ordering is never assumed.
+    - A run breaks when the next qualifying hour is not exactly one hour
+      after the previous one, or falls on a different local calendar date -
+      this stops a hole in the data (parse_hours drops rows with a null
+      value) from welding two separate windows into one, and stops a
+      session from being reported as spanning into "yesterday".
+    - A run longer than MAX_SESSION_HOURS is reduced to its best
+      MAX_SESSION_HOURS-hour stretch rather than reported as one blob.
+    - Runs shorter than t.min_session_hours are discarded: a one-hour blip
+      is not worth a drive. t.min_session_hours below 1 is treated as 1.
+    """
+    min_session_hours = max(1, t.min_session_hours)
+
+    ordered = sorted(
+        (h for h in hours if now is None or h.time >= now), key=lambda h: h.time
+    )
+
     sessions: list[Session] = []
     run: list[Hour] = []
 
     def flush() -> None:
-        if len(run) < t.min_session_hours:
-            run.clear()
+        nonlocal run
+        if not run:
             return
-        scores = [score_hour(h, spot, t) for h in run]
-        peak_idx = scores.index(max(scores))
-        sessions.append(
-            Session(
-                spot_name=spot.name,
-                confidence=spot.confidence,
-                start=run[0].time,
-                end=run[-1].time,
-                hours_count=len(run),
-                peak_score=max(scores),
-                min_wave_m=min(h.wave_height_m for h in run),
-                max_wave_m=max(h.wave_height_m for h in run),
-                peak_period_s=run[peak_idx].wave_period_s,
-                swell_dir_deg=run[peak_idx].swell_dir_deg,
-                wind_speed_kmh=run[peak_idx].wind_speed_kmh,
-                wind_from_deg=run[peak_idx].wind_from_deg,
+        candidate = _best_window(run, spot, t, MAX_SESSION_HOURS)
+        if len(candidate) >= min_session_hours:
+            scores = [score_hour(h, spot, t) for h in candidate]
+            peak_idx = scores.index(max(scores))
+            sessions.append(
+                Session(
+                    spot_name=spot.name,
+                    confidence=spot.confidence,
+                    start=candidate[0].time,
+                    end=candidate[-1].time,
+                    hours_count=len(candidate),
+                    peak_score=max(scores),
+                    min_wave_m=min(h.wave_height_m for h in candidate),
+                    max_wave_m=max(h.wave_height_m for h in candidate),
+                    peak_period_s=candidate[peak_idx].wave_period_s,
+                    swell_dir_deg=candidate[peak_idx].swell_dir_deg,
+                    wind_speed_kmh=candidate[peak_idx].wind_speed_kmh,
+                    wind_from_deg=candidate[peak_idx].wind_from_deg,
+                )
             )
-        )
-        run.clear()
+        run = []
 
-    for h in hours:
-        if passes_gate(h, spot, t):
-            run.append(h)
-        else:
+    for h in ordered:
+        if not passes_gate(h, spot, t):
             flush()
+            continue
+        if run and (
+            h.time - run[-1].time != timedelta(hours=1)
+            or h.time.date() != run[-1].time.date()
+        ):
+            flush()
+        run.append(h)
     flush()
     return sessions

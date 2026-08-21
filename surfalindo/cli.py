@@ -7,6 +7,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import forecast, mailer, render, state
 from .config import Config, ConfigError, load_config
@@ -24,14 +25,16 @@ DEFAULT_STATE = Path(
 )
 
 
-def build_report(cfg: Config, hours_by_spot: dict[str, list[Hour]]) -> list[Session]:
+def build_report(
+    cfg: Config, hours_by_spot: dict[str, list[Hour]], now: datetime | None = None
+) -> list[Session]:
     """Score every spot and return every qualifying session. Pure."""
     sessions: list[Session] = []
     for spot in cfg.spots:
         hours = hours_by_spot.get(spot.name)
         if not hours:
             continue
-        sessions.extend(group_sessions(hours, spot, cfg.thresholds))
+        sessions.extend(group_sessions(hours, spot, cfg.thresholds, now=now))
     return sessions
 
 
@@ -54,7 +57,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 logger.error("could not send failure notice: %s", e)
         return 1
 
-    sessions = build_report(cfg, hours_by_spot)
+    now = datetime.now(ZoneInfo(cfg.timezone))
+    sessions = build_report(cfg, hours_by_spot, now=now)
 
     prior = state.load_state(args.state)
     if args.force:
