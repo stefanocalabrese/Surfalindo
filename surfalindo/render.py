@@ -4,6 +4,8 @@ Read on a phone at 06:00. Numbers, not layout.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+
 from .config import Spot
 from .score import Session
 
@@ -25,30 +27,54 @@ def render_subject(sessions: list[Session]) -> str:
     )
 
 
+def _collapse_key(s: Session) -> tuple:
+    """Sessions sharing this key are byte-identical forecasts (same grid
+    point) and are rendered as one entry naming every spot, rather than as
+    separate rows that read like independent confirmations.
+    """
+    return (
+        s.start, s.end, s.hours_count, s.min_wave_m, s.max_wave_m,
+        s.peak_period_s, s.swell_dir_deg, s.wind_speed_kmh, s.wind_from_deg,
+        s.peak_score, s.confidence,
+    )
+
+
 def render_body(sessions: list[Session], spots: dict[str, Spot], failed: list[str]) -> str:
     lines: list[str] = []
     ranked = sorted(sessions, key=lambda s: s.peak_score, reverse=True)
 
+    groups: "OrderedDict[tuple, list[Session]]" = OrderedDict()
     for s in ranked:
-        label = f"{s.spot_name}"
-        if s.confidence == "low":
+        groups.setdefault(_collapse_key(s), []).append(s)
+
+    for group in groups.values():
+        first = group[0]
+        label = ", ".join(g.spot_name for g in group)
+        if first.confidence == "low":
             label += "  [low confidence - cove or estimated orientation]"
         lines.append(label)
         lines.append(
-            f"  {s.start.strftime('%a %d %b  %H:%M')}-{s.end.strftime('%H:%M')}"
-            f"   ({s.hours_count}h)"
+            f"  {first.start.strftime('%a %d %b  %H:%M')}-{first.end.strftime('%H:%M')}"
+            f"   ({first.hours_count}h)"
         )
         lines.append(
-            f"  {s.min_wave_m:.1f}-{s.max_wave_m:.1f}m  @ {s.peak_period_s:.1f}s"
-            f"   swell {_compass(s.swell_dir_deg)} {s.swell_dir_deg:.0f}deg"
+            f"  {first.min_wave_m:.1f}-{first.max_wave_m:.1f}m  @ {first.peak_period_s:.1f}s"
+            f"   swell {_compass(first.swell_dir_deg)} {first.swell_dir_deg:.0f}deg"
         )
         lines.append(
-            f"  wind {s.wind_speed_kmh:.0f}km/h from {_compass(s.wind_from_deg)}"
-            f"   score {s.peak_score:.0f}/100"
+            f"  wind {first.wind_speed_kmh:.0f}km/h from {_compass(first.wind_from_deg)}"
+            f"   score {first.peak_score:.0f}/100"
         )
-        note = spots.get(s.spot_name)
-        if note is not None and note.notes:
-            lines.append(f"  note: {note.notes}")
+        if len(group) > 1:
+            lines.append("  same forecast grid point, not independent readings")
+            for g in group:
+                spot = spots.get(g.spot_name)
+                if spot is not None and spot.notes:
+                    lines.append(f"  note ({g.spot_name}): {spot.notes}")
+        else:
+            spot = spots.get(first.spot_name)
+            if spot is not None and spot.notes:
+                lines.append(f"  note: {spot.notes}")
         lines.append("")
 
     if failed:
