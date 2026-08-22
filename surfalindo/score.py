@@ -115,16 +115,15 @@ def score_hour(hour: Hour, spot: Spot, t: Thresholds) -> float:
         else _clamp((hour.wave_period_s - t.min_period_s) / period_range)
     )
 
-    # Wind: clean water (at or below GLASSY_KMH) scores near the top
-    # regardless of direction - dead calm is the best condition, not a
-    # neutral middle. Above GLASSY_KMH, direction increasingly decides.
-    if hour.wind_speed_kmh <= GLASSY_KMH:
-        wind = 1.0 - (hour.wind_speed_kmh / GLASSY_KMH) * 0.15
-    else:
-        offshore_dir = (spot.shore_normal_deg + 180.0) % 360.0
-        align = math.cos(math.radians(angular_diff(hour.wind_from_deg, offshore_dir)))
-        excess = min((hour.wind_speed_kmh - GLASSY_KMH) / WIND_SATURATION_KMH, 1.0)
-        wind = _clamp(0.5 + 0.5 * align * excess)
+    # Wind: a disturbance model, not a speed model. Offshore wind leaves the
+    # surface clean at any speed - it never degrades the score. Onshore wind
+    # wrecks it, ramping in as speed builds past GLASSY_KMH. Below GLASSY_KMH
+    # the sea is glassy regardless of direction, so strength floors at 0 and
+    # wind stays at 1.0.
+    offshore_dir = (spot.shore_normal_deg + 180.0) % 360.0
+    align = math.cos(math.radians(angular_diff(hour.wind_from_deg, offshore_dir)))
+    strength = _clamp((hour.wind_speed_kmh - GLASSY_KMH) / WIND_SATURATION_KMH)
+    wind = _clamp(1.0 - strength * (1.0 - align) / 2.0)
 
     base = W_SIZE * size + W_PERIOD * period + W_WIND * wind
     return round(100.0 * exposure(hour, spot) * base, 1)

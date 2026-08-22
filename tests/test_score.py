@@ -350,3 +350,67 @@ def test_raising_min_score_flips_a_passing_hour_to_failing():
     high = Thresholds(min_score=s + 1.0)
     assert passes_gate(h, SPOT, low)
     assert not passes_gate(h, SPOT, high)
+
+
+# --- BUG: wind cliff at the glassy boundary ----------------------------------
+#
+# Operator's complaint: "clean 0.8m 6s with 10 km/h offshore" produced no
+# alert. The old else-branch restarted the wind term from a neutral 0.5 base
+# and climbed with raw speed, so a pure-offshore wind scored *worse* just
+# above GLASSY_KMH than just below it, then recovered as it strengthened
+# further. Offshore wind getting stronger must never make things worse.
+
+SPOT156 = Spot(name="Reef Point", lat=41.0, lon=2.0, shore_normal_deg=156.0)
+OFFSHORE156 = (SPOT156.shore_normal_deg + 180.0) % 360.0
+ONSHORE156 = SPOT156.shore_normal_deg
+CROSS156 = (SPOT156.shore_normal_deg + 90.0) % 360.0
+
+
+def test_offshore_wind_score_never_dips_as_it_strengthens():
+    # Pure offshore wind, swell square onto the beach, size/period held
+    # fixed - only wind speed varies, so any dip is the wind term's fault.
+    # The old code produced 0.85 (8 km/h) then 0.53 (9 km/h): a cliff right
+    # at GLASSY_KMH. This must be monotonically non-decreasing throughout.
+    speeds = [0, 4, 8, 9, 10, 15, 20, 25, 30]
+    scores = [
+        score_hour(hour(h=1.0, p=6.0, swell=155.0, wind_kmh=s, wind_from=OFFSHORE), SPOT, T)
+        for s in speeds
+    ]
+    for prev, cur, s in zip(scores, scores[1:], speeds[1:]):
+        assert cur >= prev, f"score dipped at {s} km/h offshore: {prev} -> {cur}"
+
+
+def test_score_is_continuous_across_the_glassy_boundary():
+    just_below = score_hour(hour(wind_kmh=8.0, wind_from=OFFSHORE), SPOT, T)
+    just_above = score_hour(hour(wind_kmh=8.1, wind_from=OFFSHORE), SPOT, T)
+    assert abs(just_above - just_below) < 1.0
+
+
+def test_clean_small_offshore_swell_scores_and_passes_the_gate():
+    # The operator's exact reported case.
+    h = hour(h=0.8, p=6.0, swell=156.0, wind_kmh=10, wind_from=OFFSHORE156)
+    t = Thresholds(min_score=50.0)
+    s = score_hour(h, SPOT156, t)
+    assert s >= 60.0
+    assert passes_gate(h, SPOT156, t)
+
+
+def test_messy_cross_shore_swell_fails_the_gate():
+    h = hour(h=1.2, p=4.5, swell=156.0, wind_kmh=25, wind_from=CROSS156)
+    t = Thresholds(min_score=50.0)
+    s = score_hour(h, SPOT156, t)
+    assert s < 50.0
+    assert not passes_gate(h, SPOT156, t)
+
+
+def test_pure_onshore_scores_lower_than_pure_offshore_at_equal_speed():
+    onshore = score_hour(hour(wind_kmh=30, wind_from=ONSHORE), SPOT, T)
+    offshore = score_hour(hour(wind_kmh=30, wind_from=OFFSHORE), SPOT, T)
+    assert onshore < offshore
+
+
+def test_score_bounded_across_a_sweep_of_speeds_and_directions():
+    for wind_kmh in range(0, 61, 10):
+        for wind_from in range(0, 360, 30):
+            s = score_hour(hour(wind_kmh=wind_kmh, wind_from=wind_from), SPOT, T)
+            assert 0.0 <= s <= 100.0
