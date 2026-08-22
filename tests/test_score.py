@@ -270,3 +270,72 @@ def test_hour_without_daylight_argument_defaults_to_true():
         wind_from_deg=0.0,
     )
     assert h.daylight is True
+
+
+# --- quality over size: rebalanced weights and wind term --------------------
+#
+# Operator's real complaint: "glassy 0.5 that is ok, with a longboard is
+# doable, it is not only the size, it is the general condition." A messy
+# 1.2m used to outrank a glassy 0.5m. It must not any more.
+
+OFFSHORE = SPOT.shore_normal_deg + 180.0  # wind from behind the beach
+ONSHORE = SPOT.shore_normal_deg  # wind blowing straight in
+CROSS = SPOT.shore_normal_deg + 90.0  # wind side-on
+
+
+def test_glassy_small_swell_outranks_messy_bigger_swell():
+    glassy = score_hour(hour(h=0.5, p=6.0, wind_kmh=3, wind_from=OFFSHORE), SPOT, T)
+    messy = score_hour(hour(h=1.2, p=4.5, wind_kmh=25, wind_from=CROSS), SPOT, T)
+    assert glassy > messy
+
+
+def test_dead_calm_beats_strong_onshore_at_equal_size_and_period():
+    calm = score_hour(hour(wind_kmh=0, wind_from=ONSHORE), SPOT, T)
+    strong_onshore = score_hour(hour(wind_kmh=25, wind_from=ONSHORE), SPOT, T)
+    assert calm > strong_onshore
+
+
+def test_dead_calm_beats_light_offshore():
+    calm = score_hour(hour(wind_kmh=0, wind_from=OFFSHORE), SPOT, T)
+    light_offshore = score_hour(hour(wind_kmh=8, wind_from=OFFSHORE), SPOT, T)
+    assert calm > light_offshore
+
+
+def test_score_bounded_across_a_sweep_of_conditions():
+    for h in (0.0, 0.2, 0.4, 0.8, 1.5, 3.0):
+        for p in (0.0, 2.0, 3.5, 6.0, 9.0, 15.0):
+            for wind_kmh in (0.0, 4.0, 8.0, 15.0, 25.0, 40.0):
+                for wind_from in (0.0, 90.0, 180.0, 270.0):
+                    s = score_hour(
+                        hour(h=h, p=p, wind_kmh=wind_kmh, wind_from=wind_from), SPOT, T
+                    )
+                    assert 0.0 <= s <= 100.0
+
+
+# --- the gate is quality-based, not just floor checks ------------------------
+
+
+def test_hour_below_min_score_fails_gate_even_with_floors_cleared():
+    # onshore and windy: clears the absolute height/period floors easily,
+    # but is poor quality and must not pass a strict min_score.
+    t = Thresholds(min_score=95.0)
+    h = hour(h=0.6, p=4.0, wind_kmh=20, wind_from=ONSHORE)
+    assert h.wave_height_m >= t.min_wave_m
+    assert h.wave_period_s >= t.min_period_s
+    assert not passes_gate(h, SPOT, t)
+
+
+def test_hour_at_exactly_min_score_passes_gate():
+    h = hour()
+    s = score_hour(h, SPOT, Thresholds())
+    t = Thresholds(min_score=s)
+    assert passes_gate(h, SPOT, t)
+
+
+def test_raising_min_score_flips_a_passing_hour_to_failing():
+    h = hour()
+    s = score_hour(h, SPOT, Thresholds())
+    low = Thresholds(min_score=s - 1.0)
+    high = Thresholds(min_score=s + 1.0)
+    assert passes_gate(h, SPOT, low)
+    assert not passes_gate(h, SPOT, high)

@@ -24,12 +24,16 @@ class Spot:
 
 @dataclass(frozen=True)
 class Thresholds:
-    min_wave_m: float = 0.6
-    min_period_s: float = 4.0
+    # Absolute floors meaning "not flat" - quality judgements live in
+    # min_score, not here.
+    min_wave_m: float = 0.4
+    min_period_s: float = 3.5
     min_session_hours: int = 2
     horizon_days: int = 3
     daylight_only: bool = True
     daylight_margin_min: int = 30
+    # Overall-quality cutoff, 0..100. This is the alert trigger's main dial.
+    min_score: float = 50.0
 
 
 @dataclass(frozen=True)
@@ -122,8 +126,8 @@ def load_config(path: Path) -> Config:
 
     t = raw.get("thresholds") or {}
     thresholds = Thresholds(
-        min_wave_m=_as_float(t.get("min_wave_m", 0.6), "thresholds: min_wave_m"),
-        min_period_s=_as_float(t.get("min_period_s", 4.0), "thresholds: min_period_s"),
+        min_wave_m=_as_float(t.get("min_wave_m", 0.4), "thresholds: min_wave_m"),
+        min_period_s=_as_float(t.get("min_period_s", 3.5), "thresholds: min_period_s"),
         min_session_hours=_as_int(
             t.get("min_session_hours", 2), "thresholds: min_session_hours"
         ),
@@ -132,6 +136,7 @@ def load_config(path: Path) -> Config:
         daylight_margin_min=_as_int(
             t.get("daylight_margin_min", 30), "thresholds: daylight_margin_min"
         ),
+        min_score=_as_float(t.get("min_score", 50.0), "thresholds: min_score"),
     )
     if thresholds.min_wave_m < 0:
         raise ConfigError(
@@ -140,6 +145,10 @@ def load_config(path: Path) -> Config:
     if thresholds.min_period_s < 0:
         raise ConfigError(
             f"thresholds: min_period_s must be >= 0, got {thresholds.min_period_s}"
+        )
+    if not 0 <= thresholds.min_score <= 100:
+        raise ConfigError(
+            f"thresholds: min_score must be 0..100, got {thresholds.min_score}"
         )
     if not 1 <= thresholds.horizon_days <= MAX_HORIZON_DAYS:
         raise ConfigError(

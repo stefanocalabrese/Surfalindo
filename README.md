@@ -23,6 +23,11 @@ By default, alerts are limited to daylight hours: sunrise minus
 default). Set `thresholds.daylight_only: false` in `spots.yaml` to also get
 alerted for night sessions.
 
+The alert triggers on overall quality, not size. A small, clean, glassy
+swell can outrank a bigger, messier one. `min_wave_m` and `min_period_s`
+only rule out flat water; `min_score` is the dial that decides whether an
+hour is worth an email.
+
 ## Run
 
     surfalindo check --dry-run    # print the email, send nothing

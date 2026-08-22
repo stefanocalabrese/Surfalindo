@@ -242,3 +242,56 @@ spots:
 """)
     with pytest.raises(ConfigError):
         load_config(p)
+
+
+# --- min_score: the quality gate -------------------------------------------
+
+
+def test_min_score_parses_from_yaml(tmp_path):
+    p = tmp_path / "spots.yaml"
+    p.write_text("""
+recipient: you@example.com
+thresholds:
+  min_score: 65
+spots:
+  - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
+""")
+    cfg = load_config(p)
+    assert cfg.thresholds.min_score == 65.0
+
+
+def test_default_min_score_is_fifty(tmp_path):
+    p = tmp_path / "spots.yaml"
+    p.write_text("""
+recipient: you@example.com
+spots:
+  - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
+""")
+    cfg = load_config(p)
+    assert cfg.thresholds.min_score == 50.0
+
+
+def test_rejects_min_score_above_hundred(tmp_path):
+    p = tmp_path / "spots.yaml"
+    p.write_text("""
+recipient: you@example.com
+thresholds:
+  min_score: 150
+spots:
+  - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
+""")
+    with pytest.raises(ConfigError):
+        load_config(p)
+
+
+def test_rejects_negative_min_score(tmp_path):
+    p = tmp_path / "spots.yaml"
+    p.write_text("""
+recipient: you@example.com
+thresholds:
+  min_score: -1
+spots:
+  - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
+""")
+    with pytest.raises(ConfigError):
+        load_config(p)

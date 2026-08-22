@@ -13,9 +13,18 @@ from .geo import angular_diff
 
 # Score saturation points: a wave at or above SIZE_MAX_M contributes full
 # size credit, likewise PERIOD_MAX_S for organisation.
-SIZE_MAX_M = 1.8
+SIZE_MAX_M = 1.5
 PERIOD_MAX_S = 9.0
-WIND_SATURATION_KMH = 25.0
+
+# Below GLASSY_KMH the sea is clean regardless of wind direction - dead calm
+# scores best, not neutral. Above it, direction increasingly decides, fully
+# biting WIND_SATURATION_KMH above GLASSY_KMH.
+GLASSY_KMH = 8.0
+WIND_SATURATION_KMH = 20.0
+
+# Quality beats size: wind (is it clean?) and period (is it organised?)
+# outweigh raw height.
+W_SIZE, W_PERIOD, W_WIND = 0.25, 0.35, 0.40
 
 # Longest a single session is ever reported as. A run longer than this is
 # reduced to its best contiguous MAX_SESSION_HOURS-hour stretch rather than
@@ -79,18 +88,24 @@ def exposure(hour: Hour, spot: Spot) -> float:
 
 
 def passes_gate(hour: Hour, spot: Spot, t: Thresholds) -> bool:
-    """Is this hour rideable at all? This is the alert trigger."""
+    """Is this hour rideable at all? This is the alert trigger.
+
+    Quality-based, not just a size floor: a clean small swell can pass
+    while a bigger messy one does not. min_wave_m/min_period_s only rule
+    out flat water; score_hour() decides the rest via t.min_score.
+    """
     if t.daylight_only and not hour.daylight:
         return False
     return (
         hour.wave_height_m >= t.min_wave_m
         and hour.wave_period_s >= t.min_period_s
         and exposure(hour, spot) > 0.0
+        and score_hour(hour, spot, t) >= t.min_score
     )
 
 
 def score_hour(hour: Hour, spot: Spot, t: Thresholds) -> float:
-    """Quality 0..100. Used for ranking and wording, never for the decision."""
+    """Quality 0..100. Used for ranking, wording, and the min_score gate."""
     size_range = SIZE_MAX_M - t.min_wave_m
     size = 0.0 if size_range <= 0 else _clamp((hour.wave_height_m - t.min_wave_m) / size_range)
     period_range = PERIOD_MAX_S - t.min_period_s
@@ -100,12 +115,18 @@ def score_hour(hour: Hour, spot: Spot, t: Thresholds) -> float:
         else _clamp((hour.wave_period_s - t.min_period_s) / period_range)
     )
 
-    offshore_dir = (spot.shore_normal_deg + 180.0) % 360.0
-    wind_alignment = math.cos(math.radians(angular_diff(hour.wind_from_deg, offshore_dir)))
-    strength = min(hour.wind_speed_kmh / WIND_SATURATION_KMH, 1.0)
-    wind = _clamp(0.5 + 0.5 * wind_alignment * strength)
+    # Wind: clean water (at or below GLASSY_KMH) scores near the top
+    # regardless of direction - dead calm is the best condition, not a
+    # neutral middle. Above GLASSY_KMH, direction increasingly decides.
+    if hour.wind_speed_kmh <= GLASSY_KMH:
+        wind = 1.0 - (hour.wind_speed_kmh / GLASSY_KMH) * 0.15
+    else:
+        offshore_dir = (spot.shore_normal_deg + 180.0) % 360.0
+        align = math.cos(math.radians(angular_diff(hour.wind_from_deg, offshore_dir)))
+        excess = min((hour.wind_speed_kmh - GLASSY_KMH) / WIND_SATURATION_KMH, 1.0)
+        wind = _clamp(0.5 + 0.5 * align * excess)
 
-    base = 0.45 * size + 0.35 * period + 0.20 * wind
+    base = W_SIZE * size + W_PERIOD * period + W_WIND * wind
     return round(100.0 * exposure(hour, spot) * base, 1)
 
 

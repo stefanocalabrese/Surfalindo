@@ -4,8 +4,9 @@ recipient: you@example.com
 timezone: UTC
 
 thresholds:
-  min_wave_m: 0.6
-  min_period_s: 4.0
+  min_wave_m: 0.4         # absolute floor, just to exclude flat water
+  min_period_s: 3.5       # absolute floor, just to exclude wind slop
+  min_score: 50           # overall-quality cutoff, 0-100. This is the main dial to turn.
   min_session_hours: 2
   horizon_days: 3
   daylight_only: true    # only alert for hours between dawn and dusk
