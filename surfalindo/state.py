@@ -21,7 +21,15 @@ State = dict[str, float]
 
 
 def session_key(s: Session) -> str:
-    return f"{s.spot_name}|{s.start.date().isoformat()}|{s.start.hour:02d}"
+    """Key on spot and date only, not on the start hour.
+
+    A continuous surfable window has its `start` advance every run as
+    earlier hours drop out of the forecast (see group_sessions). Keying on
+    the start hour made the dedup key change every run, so the same window
+    got re-emailed every two hours forever. With a short look-ahead there
+    is realistically one window per spot per day, so spot + date is enough.
+    """
+    return f"{s.spot_name}|{s.start.date().isoformat()}"
 
 
 def should_alert(s: Session, state: State) -> bool:

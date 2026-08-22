@@ -78,3 +78,32 @@ def test_window_and_day_offset_combine():
 def test_no_filters_is_identity():
     hours = [_h(21, 8), _h(22, 20)]
     assert filter_hours(hours) == hours
+
+
+# --- within_hours: BUG 2, "surfable soon" cannot be expressed today -------
+
+
+def test_within_hours_keeps_near_drops_far():
+    now = datetime(2026, 8, 22, 6, tzinfo=timezone.utc)
+    near = _h(22, 9)  # now + 3h
+    far = _h(22, 15)  # now + 9h
+    kept = filter_hours([near, far], within_hours=6, now=now)
+    assert kept == [near]
+
+
+def test_within_hours_boundaries_are_inclusive():
+    now = datetime(2026, 8, 22, 6, tzinfo=timezone.utc)
+    at_now = Hour(time=now, wave_height_m=1.0, wave_period_s=6.0, swell_dir_deg=155.0,
+                  wind_speed_kmh=5.0, wind_from_deg=335.0)
+    at_edge = Hour(time=now + timedelta(hours=6), wave_height_m=1.0, wave_period_s=6.0,
+                   swell_dir_deg=155.0, wind_speed_kmh=5.0, wind_from_deg=335.0)
+    past_edge = Hour(time=now + timedelta(hours=6, minutes=1), wave_height_m=1.0,
+                      wave_period_s=6.0, swell_dir_deg=155.0, wind_speed_kmh=5.0,
+                      wind_from_deg=335.0)
+    kept = filter_hours([at_now, at_edge, past_edge], within_hours=6, now=now)
+    assert kept == [at_now, at_edge]
+
+
+def test_within_hours_none_changes_nothing():
+    hours = [_h(21, 8), _h(22, 20)]
+    assert filter_hours(hours, within_hours=None) == hours

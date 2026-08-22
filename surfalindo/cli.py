@@ -30,11 +30,15 @@ def filter_hours(
     window: tuple[int, int] | None = None,
     day_offset: int | None = None,
     today: "date | None" = None,
+    within_hours: int | None = None,
+    now: datetime | None = None,
 ) -> list[Hour]:
     """Narrow hours to a local hour window and/or a single day. Pure.
 
     window is (start_hour, end_hour) inclusive of start, exclusive of end.
     day_offset 0 means today, 1 means tomorrow, relative to `today`.
+    within_hours keeps only hours with now <= h.time <= now + within_hours,
+    both ends inclusive. No clock is read in here: `now` is passed in.
     """
     out = hours
     if window is not None:
@@ -43,6 +47,9 @@ def filter_hours(
     if day_offset is not None and today is not None:
         target = today + timedelta(days=day_offset)
         out = [h for h in out if h.time.date() == target]
+    if within_hours is not None and now is not None:
+        cutoff = now + timedelta(hours=within_hours)
+        out = [h for h in out if now <= h.time <= cutoff]
     return out
 
 
@@ -82,9 +89,12 @@ def cmd_check(args: argparse.Namespace) -> int:
         return 1
 
     now = datetime.now(ZoneInfo(cfg.timezone))
-    if args.window or args.day_offset is not None:
+    if args.window or args.day_offset is not None or args.within_hours is not None:
         hours_by_spot = {
-            name: filter_hours(hrs, args.window, args.day_offset, now.date())
+            name: filter_hours(
+                hrs, args.window, args.day_offset, now.date(),
+                within_hours=args.within_hours, now=now,
+            )
             for name, hrs in hours_by_spot.items()
         }
 
@@ -197,6 +207,13 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="N",
         help="only consider one day: 0 today, 1 tomorrow",
+    )
+    p_check.add_argument(
+        "--within-hours",
+        type=int,
+        default=None,
+        metavar="N",
+        help="only consider hours between now and N hours from now",
     )
     p_check.set_defaults(func=cmd_check)
 

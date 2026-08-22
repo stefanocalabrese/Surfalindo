@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from surfalindo.score import Session
-from surfalindo.state import session_key, should_alert, prune, load_state, save_state
+from surfalindo.state import session_key, should_alert, prune, load_state, save_state, record
 
 NOW = datetime(2026, 8, 19, 6, tzinfo=timezone.utc)
 
@@ -68,3 +68,39 @@ def test_state_roundtrips(tmp_path):
     p = tmp_path / "sub" / "alerted.json"
     save_state(p, {"a": 1.0})
     assert load_state(p) == {"a": 1.0}
+
+
+# --- regression: BUG 1, the 2-hourly cron advancing a session's start hour ---
+
+
+def test_advancing_start_hour_does_not_resend():
+    """A continuous surfable window has its `start` advance every run, as
+    earlier hours drop out of the forecast. The dedup key must depend only
+    on spot and date, not on the start hour, or the same window re-alerts
+    forever as the cron marches forward."""
+    first = session(score=50.0, start=datetime(2026, 8, 19, 9, tzinfo=timezone.utc))
+    later_state = record(first, {})
+
+    for hour in (11, 13, 15):
+        later = session(score=50.0, start=datetime(2026, 8, 19, hour, tzinfo=timezone.utc))
+        assert should_alert(later, later_state) is False
+
+
+def test_different_dates_still_produce_different_keys():
+    a = session(start=datetime(2026, 8, 19, 9, tzinfo=timezone.utc))
+    b = session(start=datetime(2026, 8, 20, 9, tzinfo=timezone.utc))
+    assert session_key(a) != session_key(b)
+
+
+def test_different_spots_still_produce_different_keys():
+    a = session(name="North Beach")
+    b = session(name="South Cove")
+    assert session_key(a) != session_key(b)
+
+
+def test_prune_drops_entries_older_than_seven_days_two_part_key():
+    old = "North Beach|2026-08-01"
+    fresh = "North Beach|2026-08-19"
+    pruned = prune({old: 50.0, fresh: 50.0}, today=NOW.date())
+    assert old not in pruned
+    assert fresh in pruned
