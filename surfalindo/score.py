@@ -21,6 +21,9 @@ PERIOD_MAX_S = 9.0
 # biting WIND_SATURATION_KMH above GLASSY_KMH.
 GLASSY_KMH = 8.0
 WIND_SATURATION_KMH = 20.0
+CALM_BASE = 0.95            # dead calm is very good, but not the ideal
+OFFSHORE_BONUS = 0.05       # a light offshore grooms the face
+OFFSHORE_IDEAL_KMH = 12.0   # where the offshore bonus saturates
 
 # Quality beats size: wind (is it clean?) and period (is it organised?)
 # outweigh raw height.
@@ -122,8 +125,16 @@ def score_hour(hour: Hour, spot: Spot, t: Thresholds) -> float:
     # wind stays at 1.0.
     offshore_dir = (spot.shore_normal_deg + 180.0) % 360.0
     align = math.cos(math.radians(angular_diff(hour.wind_from_deg, offshore_dir)))
+    # Onshore disturbs the surface; offshore leaves it clean at any speed, so
+    # the penalty scales with the onshore component, never with speed alone.
     strength = _clamp((hour.wind_speed_kmh - GLASSY_KMH) / WIND_SATURATION_KMH)
-    wind = _clamp(1.0 - strength * (1.0 - align) / 2.0)
+    onshore_penalty = strength * (1.0 - align) / 2.0
+    # A light offshore grooms the face, so it beats dead calm rather than
+    # merely tying with it. The bonus saturates around OFFSHORE_IDEAL_KMH.
+    offshore_bonus = OFFSHORE_BONUS * max(0.0, align) * min(
+        hour.wind_speed_kmh / OFFSHORE_IDEAL_KMH, 1.0
+    )
+    wind = _clamp(CALM_BASE + offshore_bonus - onshore_penalty)
 
     base = W_SIZE * size + W_PERIOD * period + W_WIND * wind
     return round(100.0 * exposure(hour, spot) * base, 1)

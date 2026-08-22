@@ -80,17 +80,19 @@ def test_offshore_wind_scores_above_onshore():
     assert a > b
 
 
-def test_calm_is_the_best_wind_not_a_neutral_midpoint():
-    """Glassy is the best condition, not merely average.
+def test_wind_ranking_onshore_then_calm_then_offshore():
+    """Calm is good; a light offshore is better; onshore is worst.
 
-    The old model scored dead calm at 0.5, exactly between onshore and
-    offshore, which made a messy 1.2m outrank a glassy 0.5m.
+    Two earlier models got this wrong in opposite directions. The first
+    scored dead calm at 0.5, a neutral midpoint, which let a messy 1.2m
+    outrank a glassy 0.5m. The fix for that overshot and made calm tie
+    with offshore. A light offshore grooms the face, so it wins.
     """
     offshore = 155.0 + 180.0
     calm = score_hour(hour(wind_kmh=0, wind_from=offshore), SPOT, T)
-    strong_off = score_hour(hour(wind_kmh=25, wind_from=offshore), SPOT, T)
+    light_off = score_hour(hour(wind_kmh=12, wind_from=offshore), SPOT, T)
     strong_on = score_hour(hour(wind_kmh=25, wind_from=155.0), SPOT, T)
-    assert strong_on < strong_off < calm
+    assert strong_on < calm < light_off
 
 
 def test_score_is_bounded_zero_to_hundred():
@@ -306,10 +308,11 @@ def test_dead_calm_beats_strong_onshore_at_equal_size_and_period():
     assert calm > strong_onshore
 
 
-def test_dead_calm_beats_light_offshore():
+def test_light_offshore_beats_dead_calm():
+    """The classic ideal is a light offshore, not glass with no wind."""
     calm = score_hour(hour(wind_kmh=0, wind_from=OFFSHORE), SPOT, T)
     light_offshore = score_hour(hour(wind_kmh=8, wind_from=OFFSHORE), SPOT, T)
-    assert calm > light_offshore
+    assert light_offshore > calm
 
 
 def test_score_bounded_across_a_sweep_of_conditions():
