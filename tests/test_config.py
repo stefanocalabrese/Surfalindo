@@ -38,7 +38,7 @@ spots:
   - {name: A, lat: 40.0, lon: 1.0, shore_normal_deg: 155}
 """)
     cfg = load_config(p)
-    assert cfg.thresholds.min_wave_m == 0.6
+    assert cfg.thresholds.min_wave_m == 0.4
     assert cfg.thresholds.horizon_days == 3
     assert cfg.spots[0].confidence == "high"
     assert cfg.spots[0].notes == ""

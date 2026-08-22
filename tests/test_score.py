@@ -32,7 +32,11 @@ def hour(t_offset=0, h=1.0, p=6.0, swell=155.0, wind_kmh=0.0, wind_from=0.0):
 # --- gate boundaries -------------------------------------------------------
 
 def test_gate_rejects_below_wave_minimum():
-    assert not passes_gate(hour(h=0.59), SPOT, T)
+    # Pin the floor explicitly: the default moved to 0.4 when the gate became
+    # quality-based, and this test is about the floor, not the default.
+    t = Thresholds(min_wave_m=0.6, min_score=0.0)
+    assert not passes_gate(hour(h=0.59), SPOT, t)
+    assert passes_gate(hour(h=0.60), SPOT, t)
 
 
 def test_gate_accepts_exactly_at_wave_minimum():
@@ -40,7 +44,9 @@ def test_gate_accepts_exactly_at_wave_minimum():
 
 
 def test_gate_rejects_below_period_minimum():
-    assert not passes_gate(hour(p=3.99), SPOT, T)
+    t = Thresholds(min_period_s=4.0, min_score=0.0)
+    assert not passes_gate(hour(p=3.99), SPOT, t)
+    assert passes_gate(hour(p=4.00), SPOT, t)
 
 
 def test_gate_accepts_exactly_at_period_minimum():
@@ -74,12 +80,17 @@ def test_offshore_wind_scores_above_onshore():
     assert a > b
 
 
-def test_calm_wind_is_neutral_between_the_extremes():
+def test_calm_is_the_best_wind_not_a_neutral_midpoint():
+    """Glassy is the best condition, not merely average.
+
+    The old model scored dead calm at 0.5, exactly between onshore and
+    offshore, which made a messy 1.2m outrank a glassy 0.5m.
+    """
     offshore = 155.0 + 180.0
     calm = score_hour(hour(wind_kmh=0, wind_from=offshore), SPOT, T)
     strong_off = score_hour(hour(wind_kmh=25, wind_from=offshore), SPOT, T)
     strong_on = score_hour(hour(wind_kmh=25, wind_from=155.0), SPOT, T)
-    assert strong_on < calm < strong_off
+    assert strong_on < strong_off < calm
 
 
 def test_score_is_bounded_zero_to_hundred():
